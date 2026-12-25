@@ -45,13 +45,53 @@ Starting from this code base I started several spin-off projects with slightly d
 - **Serial Console**: Full CLI for advanced configuration
 - **SSH Console**: Network-accessible CLI via SSH (encrypted connection, per-interface binding)
 - **LED Status Indicator**: Visual feedback via plain GPIO LED or addressable LED strip (WS2812/SK6812) with color-coded status
-- **OLED Display**: Status display on 72x40 I2C SSD1306 OLEDs (as found on some ESP32-C3 mini boards)
+- **OLED Display**: Status display on 72x40 I2C SSD1306 OLEDs (C3), 128x64 displays on S3 and on the classic ESP32 (Wemos Lolin, SDA 21 / SCL 22). On the classic ESP32 it shows live RX/TX bytes per second in a large font and lifetime totals in MB.
 - **MQTT Home Assistant**: Publish telemetry and per-client stats to MQTT with HA auto-discovery
 - **MCP Bridge (AI-Ready)**: BETA - Control the router from AI assistants (Claude, etc.) via the Model Context Protocol
 - **mDNS**: The router is reachable as `esp32-nat-router.local` via mDNS/Bonjour — no need to look up the IP address.
 - **OTA Updates**: Flash new firmware directly from the Web UI
 
 The maximum number of simultaniously connected WiFi clients is 8 (5 on the ESP32c3) due to RAM limitations (uses about 5KB per client). Each of the features: Web Interface, PCAP Capture, Wireguard VPN, SSH Console, WPA Enterprise and MQTT Home Assistant require several KB of additional RAM. So using all of them at once will probably burst the ESP32's ressources. Unused/disabled features are optimized for minimal to no RAM usage. Have a look at remaining heap size if in doubt.
+
+## Custom OLED firmware (Wemos Lolin ESP32)
+
+`components/oled_display` is enabled for the classic ESP32 too. The display is on
+**GPIO 21 (SDA) / GPIO 22 (SCL)**, I2C address `0x3C`, 128x64 SSD1306, and is
+enabled by default (WiFi-uplink builds). It refreshes every 500 ms:
+
+```
+DOWN/UP  B/s        <- header
+D 123456            <- live download, bytes/s, large font
+U 7890              <- live upload, bytes/s, large font
+T D 12.34M U 5.67M  <- lifetime totals, small font
+AP 192.168.4.1 VPN  <- AP IP and VPN status, bottom line
+```
+
+Build it with `build_custom_esp32.ps1` (or `idf.py -B build_esp32_oled build`).
+The resulting binaries land in `firmware_esp32_oled/`. Flash with:
+
+```
+python -m esptool --port COM3 --baud 921600 write_flash ^
+  0x1000 bootloader.bin 0x8000 partition-table.bin ^
+  0xf000 ota_data_initial.bin 0x20000 esp32_nat_router.bin
+```
+
+The console commands `set_oled` and `set_oled_gpio <sda> <scl>` can disable the
+display or move it to other pins (change takes effect after reboot).
+
+### Windows flasher (GUI)
+
+`esp_flasher.py` flashes any of the `firmware_*` builds without typing esptool
+commands. It reads the offsets from `manifest_*.json`, auto-detects COM ports,
+supports erase/fallback to 115200 and includes a serial monitor.
+
+```
+python esp_flasher.py                    # GUI (also: Desktop\ESP32_Flasher.cmd)
+python esp_flasher.py --list             # list ports and available builds
+python esp_flasher.py --port COM3        # flash firmware_esp32 to COM3
+```
+
+Requires `esptool` and `pyserial`.
 
 ## First Boot
 
