@@ -1,0 +1,7 @@
+ESP32 NAT Router Build Information
+=================================
+Target: ESP32 (Wemos Lolin + OLED 128x64) (esp32_oled)
+Build Time: 2026-12-25 14:12:00
+Git Hash: 8613133
+Binary Files: 4
+Build Directory: build_esp32_oled
