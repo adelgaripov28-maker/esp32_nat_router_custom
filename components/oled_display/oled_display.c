@@ -1,16 +1,21 @@
 /* OLED Display driver for SSD1306 over I2C
  *
- * ESP32-C3 build: 72x40 SSD1306 (0.42") on GPIO 5/6, disabled by default.
- * ESP32-S3 build: 128x64 SSD1306 on GPIO 17/18, disabled by default.
+ * ESP32 (Wemos Lolin): 128x64 SSD1306 on GPIO 21/22, enabled by default,
+ *                      shows live RX/TX bytes per second in a large font
+ *                      and lifetime totals in MB in the bottom corner.
+ * ESP32-C3 build:      72x40 SSD1306 (0.42") on GPIO 5/6, disabled by default.
+ * ESP32-S3 build:      128x64 SSD1306 on GPIO 17/18, disabled by default.
  */
 
 #include "oled_display.h"
 
-#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(OLED_SUPPORTED) && !defined(CONFIG_TDISPLAY)
 
 #include <string.h>
 #include <stdio.h>
 #include "oled_display.h"
+#include "lwip/stats.h"
+#include "lwip/tcp.h"
 #include "font5x7.h"
 #include "esp_log.h"
 #include "nvs.h"
@@ -39,17 +44,19 @@ static const char *TAG = "oled";
 
 #define PARAM_NAMESPACE "esp32_nat"
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-/* SSD1306 128x64 display parameters (Heltec WiFi LoRa 32 V3) */
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32)
+/* SSD1306 128x64 display parameters */
 #define OLED_WIDTH        128
 #define OLED_HEIGHT       64
 #define OLED_PAGES        8
 #define OLED_COL_OFFSET   0
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
 /* Heltec WiFi LoRa 32 V3 control pins */
 #define HELTEC_VEXT_GPIO      GPIO_NUM_36
 #define HELTEC_OLED_RST_GPIO  GPIO_NUM_21
+#endif
 #else
-/* SSD1306 72x40 display parameters */
+/* SSD1306 72x40 display parameters (ESP32-C3, 0.42") */
 #define OLED_WIDTH        72
 #define OLED_HEIGHT       40
 #define OLED_PAGES        5
@@ -60,6 +67,9 @@ static const char *TAG = "oled";
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
 #define OLED_PAGE_COUNT     2
 #define OLED_PAGE_INTERVAL  5000  /* ms per page */
+#elif defined(CONFIG_IDF_TARGET_ESP32)
+#define OLED_PAGE_COUNT     1
+#define OLED_PAGE_INTERVAL  500   /* ms — keep the live rate responsive */
 #else
 #define OLED_PAGE_COUNT     1
 #define OLED_PAGE_INTERVAL  2000  /* ms per page */
@@ -68,8 +78,9 @@ static const char *TAG = "oled";
 #define CHAR_W  6  /* 5 pixel glyph + 1 pixel spacing */
 #define MAX_COLS (OLED_WIDTH / CHAR_W)
 
-/* Set larger font for ESP32S3 */
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+/* 2x-scaled font for readable live numbers */
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32)
+#define OLED_BIG_FONT
 #define BIG_CHAR_W   11   /* 10 px glyph + 1 px spacing */
 #define BIG_CHAR_H   16   /* 14 px glyph + 2 px spacing */
 #define BIG_MAX_COLS (OLED_WIDTH / BIG_CHAR_W)
@@ -121,7 +132,7 @@ static void fb_draw_string(int page, const char *str)
     }
 }
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(OLED_BIG_FONT)
 static void fb_draw_char_2x(int x, int y, char c)
 {
     if (c < 0x20 || c > 0x7E)
@@ -168,7 +179,7 @@ static esp_err_t oled_cmd(uint8_t cmd)
 
 static esp_err_t oled_init_display(void)
 {
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32)
     /* SSD1306 init sequence for 128x64 */
     static const uint8_t init_cmds[] = {
         0xAE,       /* Display off */
@@ -252,14 +263,70 @@ static void format_ip(char *out, size_t out_sz, uint32_t ip)
 
 /* ---- Status rendering ---- */
 
-static void render_status(int page)
+#if defined(CONFIG_IDF_TARGET_ESP32)
+/* Cumulative bytes -> "12.34M" (integer math, no float in the binary) */
+static void format_mb(uint64_t bytes, char *out, size_t out_sz)
 {
-    char line[24];
+    uint32_t whole = (uint32_t)(bytes / (1024ULL * 1024ULL));
+    uint32_t frac  = (uint32_t)(((bytes & 0xFFFFFULL) * 100ULL) / (1024ULL * 1024ULL));
+    snprintf(out, out_sz, "%u.%02uM", (unsigned)whole, (unsigned)frac);
+}
+#endif
+
+static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
+{
+    char line[32];
     char ipbuf[20];
 
     fb_clear();
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32)
+    /* Wemos Lolin: big live RX/TX bytes per second, lifetime MB in the corner,
+     * AP IP + VPN status and progress bar
+     *
+     *   DOWN/UP  B/s          <- small header + progress bar (top right)
+     *   D 123456              <- big font, download right now
+     *   U 7890                <- big font, upload right now
+     *   T D 12.34M U 5.67M    <- lifetime totals, small font
+     *   AP 192.168.4.1 VPN    <- AP IP and VPN status, bottom row
+     */
+    (void)page;
+
+    fb_draw_string(0, "DOWN/UP  B/s");
+
+    snprintf(line, sizeof(line), "D %u", (unsigned)rx_rate);
+    fb_draw_string_2x(1, line);
+
+    snprintf(line, sizeof(line), "U %u", (unsigned)tx_rate);
+    fb_draw_string_2x(2, line);
+
+    {
+        char dl[12], ul[12];
+        format_mb(sta_bytes_received, dl, sizeof(dl));
+        format_mb(sta_bytes_sent, ul, sizeof(ul));
+        snprintf(line, sizeof(line), "T D %s U %s", dl, ul);
+    }
+    fb_draw_string(6, line);
+
+    /* AP IP + VPN indicator (bottom row) */
+    format_ip(ipbuf, sizeof(ipbuf), my_ap_ip);
+    snprintf(line, sizeof(line), "AP %s %s", ipbuf, vpn_is_connected() ? "VPN" : "");
+    fb_draw_string(7, line);
+
+    /* Progress bar for total traffic */
+    {
+        uint64_t total = sta_bytes_received + sta_bytes_sent;
+        uint32_t bar_width = 20;
+        uint32_t bar_fill = (total > 0) ? (total % (1024 * 1024)) / (1024 * 1024 / bar_width) : 0;
+        int x, y;
+        for (y = 0; y < 8; y++) {
+            for (x = 0; x < bar_width; x++) {
+                if (x < bar_fill) fb_set_pixel(124 - bar_width + x, y + 3);
+            }
+        }
+    }
+
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
 
     if (page == 0) {
         /* Page 1: SSIDs with big labels and normal values */
@@ -410,6 +477,9 @@ static void oled_task(void *arg)
 
     int resync_counter = 0;
     int current_page = 0;
+    uint64_t prev_rx = sta_bytes_received;
+    uint64_t prev_tx = sta_bytes_sent;
+    uint32_t prev_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
     while (true) {
         if (++resync_counter >= 30) {
@@ -417,7 +487,23 @@ static void oled_task(void *arg)
             resync_counter = 0;
         }
 
-        render_status(current_page);
+        /* Live throughput: bytes per second averaged over the refresh interval */
+        uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+        uint32_t dt = now_ms - prev_ms;
+        if (dt == 0) dt = 1;
+
+        uint64_t cur_rx = sta_bytes_received;
+        uint64_t cur_tx = sta_bytes_sent;
+        uint32_t rx_rate = (cur_rx > prev_rx) ?
+            (uint32_t)(((cur_rx - prev_rx) * 1000ULL) / dt) : 0;
+        uint32_t tx_rate = (cur_tx > prev_tx) ?
+            (uint32_t)(((cur_tx - prev_tx) * 1000ULL) / dt) : 0;
+
+        prev_rx = cur_rx;
+        prev_tx = cur_tx;
+        prev_ms = now_ms;
+
+        render_status(current_page, rx_rate, tx_rate);
 
         err = oled_flush();
         if (err != ESP_OK) {
@@ -501,7 +587,13 @@ void oled_display_get_config(bool *enabled, int *sda, int *scl)
     nvs_handle_t nvs;
     int32_t val;
 
+#if defined(CONFIG_IDF_TARGET_ESP32) && !(defined(CONFIG_ETH_UPLINK) && CONFIG_ETH_UPLINK)
+    /* Wemos Lolin build: show traffic right after flashing, no setup needed.
+     * Ethernet variants keep it off (GPIO 21/22 are used by the PHY there). */
+    *enabled = true;
+#else
     *enabled = false;
+#endif
     *sda = OLED_DEFAULT_SDA;
     *scl = OLED_DEFAULT_SCL;
 
@@ -518,4 +610,4 @@ void oled_display_get_config(bool *enabled, int *sda, int *scl)
     nvs_close(nvs);
 }
 
-#endif /* CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32S3 */
+#endif /* OLED_SUPPORTED */

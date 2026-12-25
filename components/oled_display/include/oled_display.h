@@ -8,12 +8,21 @@
 extern "C" {
 #endif
 
-#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+/* OLED is supported on the classic ESP32 (Wemos Lolin: SDA 21 / SCL 22),
+ * ESP32-C3 and ESP32-S3. Other targets get no-op stubs below. */
+#if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#define OLED_SUPPORTED 1
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32)
+/* Wemos Lolin ESP32 / SSD1306 128x64 */
+#define OLED_DEFAULT_SDA  21
+#define OLED_DEFAULT_SCL  22
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+/* Heltec WiFi LoRa 32 V3 */
 #define OLED_DEFAULT_SDA  17
 #define OLED_DEFAULT_SCL  18
 #else
+/* ESP32-C3 0.42" 72x40 */
 #define OLED_DEFAULT_SDA  5
 #define OLED_DEFAULT_SCL  6
 #endif
@@ -48,7 +57,9 @@ void oled_display_set_gpio(int sda, int scl);
  */
 void oled_display_get_config(bool *enabled, int *sda, int *scl);
 
-#else /* !CONFIG_IDF_TARGET_ESP32C3 && !CONFIG_IDF_TARGET_ESP32S3 */
+#else /* no OLED support on this target */
+
+#define OLED_SUPPORTED 0
 
 static inline void oled_display_init(void) {}
 static inline void oled_display_enable(void) {}
@@ -60,7 +71,7 @@ static inline void oled_display_get_config(bool *enabled, int *sda, int *scl) {
     if (scl) *scl = 0;
 }
 
-#endif /* CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32S3 */
+#endif /* OLED_SUPPORTED */
 
 #ifdef __cplusplus
 }
