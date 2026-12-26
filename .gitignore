@@ -19,3 +19,5 @@ monitor_oled.py
 *.old
 *.log
 .env
+# Archived firmware versions (local build history, not for the repo)
+firmware_*__*/

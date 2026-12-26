@@ -6,8 +6,14 @@ ESP32 NAT Router — программа для прошивки и монито�
 Запуск:
     python esp_flasher.py                         # графический интерфейс
     python esp_flasher.py --list                  # список портов и прошивок
-    python esp_flasher.py --port COM3             # прошить firmware_esp32
+    python esp_flasher.py --port COM3             # прошить свежую firmware_esp32
     python esp_flasher.py --port COM3 --variant esp32s3 --erase --monitor
+    python esp_flasher.py --port COM3 -v esp32_oled --version custom4
+
+Прошивальщик видит ВСЕ сборки, а не только последнюю. Папка firmware_<вариант>
+это текущая (последняя) сборка, папка firmware_<вариант>__<версия> — сохранённая
+старая (например firmware_esp32_oled__custom3). В GUI выбираешь вариант, затем
+версию; самый свежий вариант по Build Time помечается 👑 и выбирается сам.
 
 Требуется: esptool (v4/v5) и pyserial.
 """
@@ -72,11 +78,23 @@ MONITOR_BAUD = 115200
 
 @dataclass
 class Firmware:
+    key: str                      # вариант: esp32, esp32_oled, tdisplay, ...
+    chip: str
+    folder: str                   # папка с бинарниками (может содержать __версию)
+    parts: list                   # [(offset, absolute path)]
+    info: str = ""
+    version: str = ""             # "custom4", "v2.5.0-custom4", "latest"...
+
+
+@dataclass
+class Variant:
     key: str
     chip: str
-    folder: str
-    parts: list  # [(offset, absolute path)]
-    info: str = ""
+    firmwares: list = field(default_factory=list)   # [Firmware], первая — свежая
+
+    @property
+    def latest(self):
+        return self.firmwares[0] if self.firmwares else None
 
 
 def log_line(text: str, tag: str = "INFO"):
@@ -112,18 +130,53 @@ def load_manifest_parts():
     return result
 
 
+def _read_build_time(info: str) -> str:
+    m = re.search(r"Build Time:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", info or "")
+    return m.group(1) if m else ""
+
+
+def _read_version(folder_path: str, info: str = "") -> str:
+    """Версия сборки: суффикс "__<ver>" в имени папки, иначе PROJECT_VER/release."""
+    name = os.path.basename(folder_path)
+    if "__" in name:
+        ver = name.split("__", 1)[1].strip()
+        if ver:
+            return ver
+    vf = os.path.join(folder_path, "version.txt")
+    if os.path.isfile(vf):
+        try:
+            with open(vf, encoding="utf-8", errors="replace") as f:
+                ver = f.read().strip()
+            if ver:
+                return ver
+        except OSError:
+            pass
+    return "latest"
+
+
+def _split_variant(raw_key: str):
+    """firmware_esp32_oled__custom3 -> ("esp32_oled", "custom3")."""
+    if "__" in raw_key:
+        base, ver = raw_key.split("__", 1)
+        return VARIANT_ALIAS.get(base, base), ver or "latest"
+    return VARIANT_ALIAS.get(raw_key, raw_key), ""
+
+
 def list_firmwares():
+    """Все сборки: [{variant: Variant(key, chip, [Firmware, ...по свежести])}].
+
+    firmware_<variant>          -> текущая сборка (версия "latest")
+    firmware_<variant>__<ver>   -> сохранённая сборка version=<ver>
+    Внутри варианта прошивки отсортированы по Build Time (свежая первой).
+    """
     manifest = load_manifest_parts()
-    found = []
+    by_variant = {}
     for folder_path in sorted(glob.glob(os.path.join(ROOT, "firmware_*"))):
         if not os.path.isdir(folder_path):
             continue
         raw_key = os.path.basename(folder_path).replace("firmware_", "")
-        key = VARIANT_ALIAS.get(raw_key, raw_key)
+        key, suffix_ver = _split_variant(raw_key)
         if key not in VARIANT_CHIP:
-            continue
-        # Если есть и каноническая папка, и папка-алиас — берём каноническую
-        if raw_key != key and os.path.isdir(os.path.join(ROOT, "firmware_" + key)):
             continue
         chip = VARIANT_CHIP[key]
         app = os.path.join(folder_path, "esp32_nat_router.bin")
@@ -144,20 +197,28 @@ def list_firmwares():
                     info = f.read().strip()
             except OSError:
                 pass
-        found.append(Firmware(key, chip, os.path.basename(folder_path), parts, info))
+        version = _read_version(folder_path, info)
+        by_variant.setdefault(key, Variant(key, chip)).firmwares.append(
+            Firmware(key, chip, os.path.basename(folder_path), parts, info, version))
+
+    for variant in by_variant.values():
+        # Свежая первой; записи без Build Time — в конце
+        variant.firmwares.sort(key=lambda fw: (_read_build_time(fw.info) or "0"), reverse=True)
+
     order = list(VARIANT_CHIP)
-    found.sort(key=lambda fw: (order.index(fw.key) if fw.key in order else 99, fw.key))
-    return found
+    return sorted(by_variant.values(), key=lambda v: order.index(v.key) if v.key in order else 99)
 
 
-def newest_firmware(fws):
-    """Свежая сборка по Build Time из build_info.txt (для пометки 👑)."""
+def newest_firmware(variants):
+    """Самый свежий вариант (для пометки 👑) по Build Time."""
     best, best_time = None, ""
-    for fw in fws:
-        m = re.search(r"Build Time:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", fw.info)
-        if m and m.group(1) > best_time:
-            best, best_time = fw, m.group(1)
+    for variant in variants:
+        for fw in variant.firmwares:
+            t = _read_build_time(fw.info)
+            if t and t > best_time:
+                best, best_time = variant, t
     return best
+
 
 
 def find_esptool():
@@ -250,7 +311,8 @@ def run_command(cmd, emit):
 
 def do_flash(esp_cmd, esp_ver, fw, port, baud, erase, fallback, emit):
     subcmd = "write-flash" if esptool_major(esp_ver) >= 5 else "write_flash"
-    emit("status", f"Прошивка {fw.key} → {port} ({baud} бод)...")
+    tag = f"{fw.key} / {fw.version}"
+    emit("status", f"Прошивка {tag} → {port} ({baud} бод)...")
     emit("progress", 0)
     attempts = [(baud, False)]
     if fallback and baud != 115200:
@@ -273,7 +335,7 @@ def do_flash(esp_cmd, esp_ver, fw, port, baud, erase, fallback, emit):
         if rc == 0:
             emit("progress", 100)
             emit("log", "", "INFO")
-            emit("log", f"[+] ГОТОВО! Прошивка {fw.key} залита на {port}", "OK")
+            emit("log", f"[+] ГОТОВО! Прошивка {tag} залита на {port}", "OK")
             emit("status", "Готово ✅")
             emit("done", True)
             return True
@@ -309,20 +371,53 @@ def do_monitor(port, emit, stop_event):
         emit("monitor_stopped", True)
 
 
+def resolve_firmware(variants, key, version=None):
+    """Найти прошивку по варианту и (опционально) версии.
+
+    version=None -> самая свежая;
+    "latest"/""  -> папка firmware_<key> (или самая свежая, если её нет);
+    иначе        -> точное совпадение: "custom4", "v2.5.0-custom4" и т.п.
+    """
+    key = VARIANT_ALIAS.get(key, key)
+    variant = next((v for v in variants if v.key == key), None)
+    if variant is None:
+        return None, f"Нет варианта '{key}'. Доступны: {', '.join(v.key for v in variants)}"
+    if not version:
+        return variant.latest, None
+    want = version.strip().lower()
+    if want in ("latest", "current", "last"):
+        raw = next((fw for fw in variant.firmwares if "__" not in fw.folder), None)
+        return (raw or variant.latest), None
+    for fw in variant.firmwares:
+        candidates = {fw.version.lower(), fw.version.lower().lstrip("v")}
+        for m in re.finditer(r"custom(\d+)", fw.version, re.IGNORECASE):
+            candidates.add(m.group(1))
+            candidates.add("custom" + m.group(1))
+            candidates.add("v2.5.0-custom" + m.group(1))
+        if want in candidates or want == fw.version.lower():
+            return fw, None
+    vers = ", ".join(fw.version for fw in variant.firmwares)
+    return None, f"У '{key}' нет версии '{version}'. Есть: {vers}"
+
+
 def cli_main(args):
     ports, err = list_ports()
-    fws = list_firmwares()
+    variants = list_firmwares()
     if args.list:
         log_line("Порты:", "INFO")
         for dev, desc in ports or [("—", err or "не найдены")]:
             log_line(f"  {dev}: {desc}")
         log_line("Прошивки:", "INFO")
-        crowned = newest_firmware(fws)
+        crowned = newest_firmware(variants)
         crown_key = crowned.key if crowned else None
-        for fw in fws:
-            crown = "👑 " if fw.key == crown_key else ""
-            log_line(f"  {crown}{fw.key} ({fw.chip}): {len(fw.parts)} файлов, {fw.folder}/")
-        return 0
+        for variant in variants:
+            crown = "👑 " if variant.key == crown_key else "   "
+            log_line(f"{crown}{variant.key} ({variant.chip}) — {len(variant.firmwares)} версий:")
+            for i, fw in enumerate(variant.firmwares):
+                mark = "*" if i == 0 else " "
+                bt = _read_build_time(fw.info) or "нет Build Time"
+                log_line(f"     {mark} {fw.version:<22} {bt}   {fw.folder}/")
+    return 0
     if err:
         log_line(err, "ERR")
         return 1
@@ -331,15 +426,15 @@ def cli_main(args):
         log_line(esp_ver, "ERR")
         return 1
     log_line(f"esptool: {esp_ver}", "INFO")
-    if not fws:
+    if not variants:
         log_line("Не найдены папки firmware_* с esp32_nat_router.bin", "ERR")
         return 1
     key = args.variant or "esp32"
-    key = VARIANT_ALIAS.get(key, key)
-    fw = next((f for f in fws if f.key == key), None)
+    fw, why = resolve_firmware(variants, key, getattr(args, "version", None))
     if not fw:
-        log_line(f"Нет прошивки '{key}'. Доступны: {', '.join(f.key for f in fws)}", "ERR")
+        log_line(why, "ERR")
         return 1
+    log_line(f"Выбрана сборка: {fw.key} / {fw.version}  ({fw.folder}/)", "INFO")
     port = args.port
     if not port:
         if len(ports) == 1:
@@ -375,8 +470,9 @@ def gui_main():
             self.monitor_stop = threading.Event()
             self.monitor_running = False
             self.esptool, self.esp_ver = find_esptool()
-            self.fws = list_firmwares()
-            self.fw_by_label = {}
+            self.variants = list_firmwares()
+            self.variant_by_label = {}
+            self.fw_by_version = {}
             self._build_ui()
             self.refresh_ports()
             self.root.after(80, self._poll)
@@ -427,22 +523,31 @@ def gui_main():
             row.pack(fill="x")
             ttk.Label(row, text="Вариант:").pack(side="left", padx=(0, 8))
             self.fw_var = tk.StringVar()
-            self.fw_cb = ttk.Combobox(row, textvariable=self.fw_var, state="readonly", width=48)
-            crowned = newest_firmware(self.fws)
+            self.fw_cb = ttk.Combobox(row, textvariable=self.fw_var, state="readonly", width=40)
+            crowned = newest_firmware(self.variants)
             self.crown_key = crowned.key if crowned else None
             labels = []
-            for fw in self.fws:
-                crown = "👑 " if fw.key == self.crown_key else ""
-                label = f"{crown}{VARIANT_LABEL.get(fw.key, fw.key)}  [{fw.chip}]"
-                self.fw_by_label[label] = fw
+            for variant in self.variants:
+                crown = "👑 " if variant.key == self.crown_key else ""
+                label = f"{crown}{VARIANT_LABEL.get(variant.key, variant.key)}  [{variant.chip}]"
+                self.variant_by_label[label] = variant
                 labels.append(label)
             self.fw_cb["values"] = labels
             if labels:
                 self.fw_cb.current(next((i for i, l in enumerate(labels) if l.startswith("👑 ")), 0))
             self.fw_cb.pack(side="left", fill="x", expand=True, padx=(0, 8))
-            self.fw_cb.bind("<<ComboboxSelected>>", lambda e: self.update_info())
+            self.fw_cb.bind("<<ComboboxSelected>>", lambda e: self.on_variant_change())
+
+            # Версия (все сохранённые сборки варианта, свежая сверху)
+            vrow = ttk.Frame(f_fw)
+            vrow.pack(fill="x", pady=(6, 0))
+            ttk.Label(vrow, text="Версия:").pack(side="left", padx=(0, 8))
+            self.ver_var = tk.StringVar()
+            self.ver_cb = ttk.Combobox(vrow, textvariable=self.ver_var, state="readonly", width=40)
+            self.ver_cb.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            self.ver_cb.bind("<<ComboboxSelected>>", lambda e: self.update_info())
             if not self.esptool:
-                ttk.Button(row, text="Установить esptool", command=self.install_esptool).pack(side="left")
+                ttk.Button(vrow, text="Установить esptool", command=self.install_esptool).pack(side="left")
 
             opts = ttk.Frame(f_fw)
             opts.pack(fill="x", pady=(8, 0))
@@ -486,7 +591,7 @@ def gui_main():
                 self.log_text.tag_config(tag, foreground=color)
 
             self.log("Программа готова. Подключи ESP32 по USB и выбери нужную прошивку.", "DIM")
-            self.update_info()
+            self.on_variant_change()
 
         def log(self, text, tag="INFO"):
             self.log_text.insert("end", text + "\n", tag)
@@ -532,8 +637,27 @@ def gui_main():
                 self.port_cb.current(0)
             self.update_info()
 
+        def current_variant(self):
+            return self.variant_by_label.get(self.fw_var.get())
+
+        def on_variant_change(self):
+            variant = self.current_variant()
+            ver_labels = []
+            self.fw_by_version = {}
+            if variant:
+                for i, fw in enumerate(variant.firmwares):
+                    bt = _read_build_time(fw.info)
+                    tag = "👑 " if i == 0 else "   "
+                    label = f"{tag}{fw.version}" + (f"  ({bt})" if bt else "")
+                    self.fw_by_version[label] = fw
+                    ver_labels.append(label)
+            self.ver_cb["values"] = ver_labels
+            if ver_labels:
+                self.ver_cb.current(0)
+            self.update_info()
+
         def current_fw(self):
-            return self.fw_by_label.get(self.fw_var.get())
+            return self.fw_by_version.get(self.ver_var.get())
 
         def current_port(self):
             val = self.port_var.get()
@@ -545,7 +669,7 @@ def gui_main():
                 self.info_lbl.config(text="Папки firmware_* не найдены.")
                 return
             crown = "👑 " if fw.key == getattr(self, "crown_key", None) else ""
-            lines = [f"{crown}Чип: {fw.chip}   Папка: {fw.folder}/   Файлов: {len(fw.parts)}"]
+            lines = [f"{crown}Чип: {fw.chip}   Папка: {fw.folder}/   Версия: {fw.version}   Файлов: {len(fw.parts)}"]
             for off, path in fw.parts:
                 try:
                     sz = os.path.getsize(path)
@@ -595,7 +719,7 @@ def gui_main():
             self.busy = True
             self.flash_btn["state"] = "disabled"
             self.log("", "INFO")
-            self.log(f"=== Старт: {fw.key} ({fw.chip}) → {port} @ {baud} ===", "OK")
+            self.log(f"=== Старт: {fw.key} / {fw.version} ({fw.chip}) → {port} @ {baud} ===", "OK")
             threading.Thread(target=do_flash,
                              args=(self.esptool, self.esp_ver, fw, port, baud, erase,
                                    self.fallback_var.get(), self.emit),
@@ -641,7 +765,9 @@ def gui_main():
 def main():
     p = argparse.ArgumentParser(description="Прошивка ESP32 NAT Router")
     p.add_argument("--port", "-p", help="COM-порт, например COM3")
-    p.add_argument("--variant", "-v", default="esp32", help="вариант прошивки (esp32, esp32s3, esp32c3, ...)")
+    p.add_argument("--variant", "-v", default="esp32", help="вариант прошивки (esp32, esp32s3, esp32c3, esp32_oled, ...)")
+    p.add_argument("--version", "-V", default=None,
+                   help="версия сборки: latest | custom4 | v2.5.0-custom4 (по умолчанию самая свежая)")
     p.add_argument("--baud", "-b", type=int, default=921600, help="скорость прошивки")
     p.add_argument("--erase", action="store_true", help="стереть флеш перед прошивкой")
     p.add_argument("--monitor", "-m", action="store_true", help="открыть монитор после прошивки")

@@ -53,6 +53,32 @@ if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $out = Join-Path $project "firmware_esp32_oled"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
+# --- Архивация предыдущей сборки в firmware_esp32_oled__<версия> ---
+$versionFile = Join-Path $out "version.txt"
+$newVersion = ($env:FIRMWARE_VERSION, "custom" + (Get-Date -Format 'MMdd-HHmm')) |
+              Where-Object { $_ } | Select-Object -First 1
+if (Test-Path (Join-Path $out "esp32_nat_router.bin")) {
+    $oldVersion = $env:FIRMWARE_VERSION_OLD
+    if (-not $oldVersion -and (Test-Path $versionFile)) {
+        $oldVersion = (Get-Content $versionFile -ErrorAction SilentlyContinue | Select-Object -First 1).Trim()
+    }
+    if (-not $oldVersion) {
+        $bi = Join-Path $out "build_info.txt"
+        if (Test-Path $bi) {
+            $m = Select-String -Path $bi -Pattern 'Build Time:\s*(.+)$'
+            if ($m) { $oldVersion = "build-" + ($m.Matches[0].Groups[1].Value -replace '[: ]','-') }
+        }
+    }
+    if ($oldVersion) {
+        $archive = Join-Path $project "firmware_esp32_oled__$oldVersion"
+        New-Item -ItemType Directory -Force -Path $archive | Out-Null
+        Copy-Item (Join-Path $out "*.bin") $archive -Force
+        Copy-Item (Join-Path $out "build_info.txt") $archive -Force -ErrorAction SilentlyContinue
+        Copy-Item $versionFile $archive -Force -ErrorAction SilentlyContinue
+        Write-Host "  archived previous build -> firmware_esp32_oled__$oldVersion" -ForegroundColor Yellow
+    }
+}
+
 $files = @(
     @{ From = "$buildDir\esp32_nat_router.bin";            To = "esp32_nat_router.bin" },
     @{ From = "$buildDir\bootloader\bootloader.bin";        To = "bootloader.bin" },
@@ -74,9 +100,11 @@ foreach ($f in $files) {
     "=================================",
     "Target: ESP32 (Wemos Lolin + OLED 128x64) (esp32_oled)",
     "Build Time: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+    "Version: $newVersion",
     "Binary Files: 4",
     "Build Directory: $buildDir"
 ) | Set-Content -Path (Join-Path $out "build_info.txt") -Encoding ASCII
+Set-Content -Path $versionFile -Value $newVersion -Encoding ASCII
 
 Write-Host "==> Done. Binaries in $out" -ForegroundColor Cyan
 Get-ChildItem $out -File | Select-Object Name, Length
