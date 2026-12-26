@@ -33,10 +33,16 @@
 #define TD_BLK        4
 #define TD_WHITE      0xFFFF /* pure white, maximum brightness */
 #define TD_BLACK      0x0000
+#define PAGE_MS       5000   /* 5 s per page */
+#define GB            (1024.0 * 1024.0 * 1024.0)
 #define PARAM_NAMESPACE "esp32_nat"
 
 extern uint64_t sta_bytes_sent;
 extern uint64_t sta_bytes_received;
+extern uint16_t connect_count;
+extern void resync_connect_count(void);
+extern uint32_t get_uptime_seconds(void);
+extern void format_uptime(uint32_t seconds, char *buf, size_t buf_len);
 
 static const char *TAG = "tdisplay";
 static esp_lcd_panel_handle_t panel = NULL;
@@ -77,34 +83,69 @@ static void send_row(int y)
     if (panel) esp_lcd_panel_draw_bitmap(panel, 0, y, TD_W, y + ROW_H, row_buf);
 }
 
-static void draw_bold_white(int y, const char *s, int scale)
+static void clear_screen(void)
+{
+    row_clear();
+    for (int y = 0; y < TD_H; y += ROW_H) send_row(y);
+    row_clear();
+}
+
+/* Draws a centered bold line at absolute Y using 16-px SPI row bands */
+static void draw_bold_line(int y, const char *s, int scale)
 {
     int text_w = (int)strlen(s) * 6 * scale;
     int x = (TD_W - text_w) / 2;
     if (x < 0) x = 0;
-    draw_text(x, y, s, scale, TD_WHITE);
-    draw_text(x + 1, y, s, scale, TD_WHITE); /* thicker, brighter strokes */
+    int first_band = (y / ROW_H) * ROW_H;
+    for (int by = first_band; by < y + 7 * scale + 2; by += ROW_H) {
+        if (by >= TD_H) break;
+        row_clear();
+        int ly = y - by; /* pixel() clips rows outside the current band */
+        draw_text(x, ly, s, scale, TD_WHITE);
+        draw_text(x + 1, ly, s, scale, TD_WHITE); /* thicker, brighter strokes */
+        send_row(by);
+    }
+    row_clear();
+}
+
+/* 3 pages, 5 s each:
+ *   1) lifetime DOWN / UP totals in GB
+ *   2) connected clients count
+ *   3) uptime
+ */
+static void show_page(int page)
+{
+    char line[48];
+    clear_screen();
+
+    if (page == 0) {
+        snprintf(line, sizeof(line), "DOWN %.2fGB", (double)sta_bytes_received / GB);
+        draw_bold_line(28, line, 2);
+        snprintf(line, sizeof(line), "UP   %.2fGB", (double)sta_bytes_sent / GB);
+        draw_bold_line(72, line, 2);
+    } else if (page == 1) {
+        resync_connect_count();
+        snprintf(line, sizeof(line), "CLIENTS %u", (unsigned)connect_count);
+        draw_bold_line(53, line, 2);
+    } else {
+        char up[32];
+        format_uptime(get_uptime_seconds(), up, sizeof(up));
+        snprintf(line, sizeof(line), "UPTIME %s", up);
+        draw_bold_line(53, line, 2);
+    }
 }
 
 static void tdisplay_task(void *arg)
 {
     (void)arg;
-    char line[48];
-    uint64_t tx = sta_bytes_sent;
+    int page = 0;
 
-    /* Show total sent GB - just once, then wait */
     if (!panel) return;
-
-    /* clear display in 16-px bands */
-    row_clear();
-    for (int y = 0; y < TD_H; y += ROW_H) send_row(y);
-
-    /* just show sent GB in huge hyper-bright white, nothing else */
-    snprintf(line, sizeof(line), "Sent %.2fGB", (double)tx / 1073741824.0);
-    row_clear(); draw_bold_white(0, line, 2); send_row(40);
-    /* ALL DONE - no more updates, just static display */
-    vTaskDelay(pdMS_TO_TICKS(5000)); /* brief pause, then task ends */
-    vTaskDelete(NULL);
+    while (true) {
+        show_page(page);
+        page = (page + 1) % 3;
+        vTaskDelay(pdMS_TO_TICKS(PAGE_MS));
+    }
 }
 
 static bool display_enabled(void)

@@ -8,7 +8,7 @@
   - пины: SCLK=18, MOSI=19, DC=16, RST=17, CS=5, BLK=4
   - 240x135 landscape (`swap_xy`, `mirror(false,true)`, `set_gap(40,52)`, `invert_color(false)` — без инверсии: 0xFFFF = белый, 0x0000 = чёрный, чёрный фон + гипер белый текст)
   - один row-буфер 240x16 RGB565 (~7.7 КБ), не полный framebuffer
-  - Показывает только статичную строку `Sent xx.xxGB` (всего отправлено, ГБ); текст — гипер-белый (0xFFFF), без других цветов; задача завершается через 5 с
+  - 3 страницы по 5 с (цикл): 1) `DOWN xx.xxGB` / `UP xx.xxGB` (суммарно за всё время), 2) `CLIENTS N` (подключённые клиенты), 3) `UPTIME d hh:mm:ss` (аптайм); текст — гипер-белый (0xFFFF), без других цветов
   - публичный API `oled_display_*` сохранён → `main/` и `cmd_router/` не трогались
   - NVS: `oled_en` (по умолчанию 1 для WiFi-uplink), команды `set_oled` / `set_oled_gpio` работают (gpio — no-op)
 - `sdkconfig.defaults.tdisplay` — `CONFIG_TDISPLAY=y`

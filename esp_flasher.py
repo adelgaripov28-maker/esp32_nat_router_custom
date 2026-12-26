@@ -569,6 +569,7 @@ def gui_main():
                 lines.append("  • ST7789 240x135 SPI")
                 lines.append("  • Hyper bright white (0xFFFF)")
                 lines.append("  • Backlight GPIO4: ON (max)")
+                lines.append("  • 3 стр. x 5 с: DOWN/UP GB → CLIENTS → UPTIME")
                 lines.append("  • No color output - white only")
             self.info_lbl.config(text="\n".join(lines))
 
