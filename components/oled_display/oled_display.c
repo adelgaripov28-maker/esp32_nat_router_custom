@@ -1,7 +1,7 @@
 /* OLED Display driver for SSD1306 over I2C
  *
  * ESP32 (Wemos Lolin): 128x64 SSD1306 on GPIO 25/26, enabled by default,
- *                      4 pages x 5 s: lifetime DOWN/UP in GB, clients, uptime, RSSI dBm.
+ *                      5 pages x 5 s: DOWN/UP GB, CLIENTS, UPTIME, RSSI dBm, RATE/HEAP/SSID/CH.
  * ESP32-C3 build:      72x40 SSD1306 (0.42") on GPIO 5/6, disabled by default.
  * ESP32-S3 build:      128x64 SSD1306 on GPIO 17/18, disabled by default.
  */
@@ -17,6 +17,7 @@
 #include "lwip/tcp.h"
 #include "font5x7.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "driver/i2c_master.h"
@@ -69,8 +70,8 @@ static const char *TAG = "oled";
 #define OLED_PAGE_COUNT     2
 #define OLED_PAGE_INTERVAL  5000  /* ms per page */
 #elif defined(CONFIG_IDF_TARGET_ESP32)
-#define OLED_PAGE_COUNT     4
-#define OLED_PAGE_INTERVAL  5000  /* ms: DOWN/UP GB -> CLIENTS -> UPTIME -> RSSI dBm */
+#define OLED_PAGE_COUNT     5
+#define OLED_PAGE_INTERVAL  5000  /* ms: DOWN/UP GB -> CLIENTS -> UPTIME -> RSSI -> RATE/HEAP/SSID/CH */
 #else
 #define OLED_PAGE_COUNT     1
 #define OLED_PAGE_INTERVAL  2000  /* ms per page */
@@ -286,6 +287,14 @@ static void format_gb(uint64_t bytes, char *out, size_t out_sz)
     uint32_t frac  = (uint32_t)(((bytes % OLED_GB) * 100ULL) / OLED_GB);
     snprintf(out, out_sz, "%llu.%02uGB", (unsigned long long)whole, (unsigned)frac);
 }
+
+/* bytes/s -> "12.3KB/s" (integer math, no float in the binary) */
+static void format_kbps(uint32_t bps, char *out, size_t out_sz)
+{
+    snprintf(out, out_sz, "%lu.%luKB/s",
+             (unsigned long)(bps / 1024),
+             (unsigned long)(((bps % 1024) * 10) / 1024));
+}
 #endif
 
 static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
@@ -296,14 +305,13 @@ static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
     fb_clear();
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
-    /* Wemos Lolin: 4 pages, 5 s each
+    /* Wemos Lolin: 5 pages, 5 s each
      *   1) TOTAL GB: "D 12.34GB" / "U 5.67GB" (lifetime DOWN / UP)
      *   2) CLIENTS: connected WiFi clients count
      *   3) UPTIME: d hh:mm:ss
      *   4) RSSI: WiFi uplink signal in dBm (or NO LINK)
+     *   5) RATE (KB/s DOWN/UP), HEAP, uplink SSID and channel
      */
-    (void)rx_rate;
-    (void)tx_rate;
     (void)ipbuf;
 
     if (page == 0) {
@@ -328,7 +336,7 @@ static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
             fb_draw_string_2x_centered(2, up);
         else
             fb_draw_string(3, up);
-    } else {
+    } else if (page == 3) {
         wifi_ap_record_t ap_info;
         fb_draw_string(0, "RSSI");
         if (ap_connect && esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
@@ -336,6 +344,28 @@ static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
         else
             snprintf(line, sizeof(line), "NO LINK");
         fb_draw_string_2x_centered(2, line);
+    } else {
+        wifi_ap_record_t ap_info;
+        char rxb[16], txb[16];
+        format_kbps(rx_rate, rxb, sizeof(rxb));
+        format_kbps(tx_rate, txb, sizeof(txb));
+        fb_draw_string(0, "RATE KB/s");
+        snprintf(line, sizeof(line), "D %s", rxb);
+        fb_draw_string(1, line);
+        snprintf(line, sizeof(line), "U %s", txb);
+        fb_draw_string(2, line);
+        snprintf(line, sizeof(line), "HEAP %luKB",
+                 (unsigned long)(esp_get_free_heap_size() / 1024));
+        fb_draw_string(4, line);
+        snprintf(line, sizeof(line), "SSID %.15s",
+                 (ssid != NULL && ssid[0] != '\0') ? ssid : "NO UPLINK");
+        fb_draw_string(6, line);
+        if (ap_connect && esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
+            snprintf(line, sizeof(line), "CH %u %ddBm",
+                     (unsigned)ap_info.primary, (int)ap_info.rssi);
+        else
+            snprintf(line, sizeof(line), "CH -- NO LINK");
+        fb_draw_string(7, line);
     }
 
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)

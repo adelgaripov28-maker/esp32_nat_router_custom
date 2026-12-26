@@ -45,7 +45,7 @@ Starting from this code base I started several spin-off projects with slightly d
 - **Serial Console**: Full CLI for advanced configuration
 - **SSH Console**: Network-accessible CLI via SSH (encrypted connection, per-interface binding)
 - **LED Status Indicator**: Visual feedback via plain GPIO LED or addressable LED strip (WS2812/SK6812) with color-coded status
-- **OLED Display**: Status display on 72x40 I2C SSD1306 OLEDs (C3), 128x64 displays on S3 and on the classic ESP32 (Wemos Lolin, SDA 25 / SCL 26). On the classic ESP32 it cycles 4 pages every 5 s: lifetime DOWN/UP in GB, connected clients, uptime, and WiFi RSSI in dBm.
+- **OLED Display**: Status display on 72x40 I2C SSD1306 OLEDs (C3), 128x64 displays on S3 and on the classic ESP32 (Wemos Lolin, SDA 25 / SCL 26). On the classic ESP32 it cycles 5 pages every 5 s: lifetime DOWN/UP in GB, connected clients, uptime, WiFi RSSI in dBm, and live RATE (KB/s) / HEAP / SSID / channel.
 - **MQTT Home Assistant**: Publish telemetry and per-client stats to MQTT with HA auto-discovery
 - **MCP Bridge (AI-Ready)**: BETA - Control the router from AI assistants (Claude, etc.) via the Model Context Protocol
 - **mDNS**: The router is reachable as `esp32-nat-router.local` via mDNS/Bonjour — no need to look up the IP address.
@@ -57,7 +57,7 @@ The maximum number of simultaniously connected WiFi clients is 8 (5 on the ESP32
 
 `components/oled_display` is enabled for the classic ESP32 too. The display is on
 **GPIO 25 (SDA) / GPIO 26 (SCL)**, I2C address `0x3C`, 128x64 SSD1306, and is
-enabled by default (WiFi-uplink builds). It cycles 4 pages every 5 seconds:
+enabled by default (WiFi-uplink builds). It cycles 5 pages every 5 seconds:
 
 ```
 TOTAL GB            <- page 1 (5 s)
@@ -72,6 +72,13 @@ UPTIME              <- page 3 (5 s)
 
 RSSI                <- page 4 (5 s)
 -58dBm              <- WiFi uplink signal (NO LINK if disconnected)
+
+RATE KB/s           <- page 5 (5 s)
+D 12.3KB/s          <- live download speed
+U 4.5KB/s           <- live upload speed
+HEAP 123KB          <- free heap
+SSID MyWiFi         <- uplink SSID
+CH 6 -58dBm         <- uplink channel and signal
 ```
 
 Build it with `build_custom_esp32.ps1` (or `idf.py -B build_esp32_oled build`).
