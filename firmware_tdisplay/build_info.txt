@@ -1,6 +1,6 @@
 ESP32 NAT Router Build Information
 =================================
 Target: TTGO T-Display ESP32 (ST7789 135x240 SPI) (tdisplay)
-Build Time: 2026-12-25 14:38:29
+Build Time: 2026-12-26 13:09:40
 Binary Files: 4
 Build Directory: build_tdisplay
