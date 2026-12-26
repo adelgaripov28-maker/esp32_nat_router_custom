@@ -8,15 +8,15 @@
 extern "C" {
 #endif
 
-/* OLED is supported on the classic ESP32 (Wemos Lolin: SDA 21 / SCL 22),
+/* OLED is supported on the classic ESP32 (Wemos Lolin: SDA 25 / SCL 26),
  * ESP32-C3 and ESP32-S3. Other targets get no-op stubs below. */
 #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)
 #define OLED_SUPPORTED 1
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
 /* Wemos Lolin ESP32 / SSD1306 128x64 */
-#define OLED_DEFAULT_SDA  21
-#define OLED_DEFAULT_SCL  22
+#define OLED_DEFAULT_SDA  25
+#define OLED_DEFAULT_SCL  26
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
 /* Heltec WiFi LoRa 32 V3 */
 #define OLED_DEFAULT_SDA  17

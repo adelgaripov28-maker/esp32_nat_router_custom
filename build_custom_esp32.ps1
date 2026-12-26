@@ -39,7 +39,7 @@ $buildDir = "build_esp32_oled"
 $configFile = "sdkconfig.esp32_oled"
 $idfArgs = @("-B", $buildDir, "-D", "SDKCONFIG=$configFile", "-D", "SDKCONFIG_DEFAULTS=sdkconfig.defaults")
 
-Write-Host "==> ESP-IDF target esp32 (OLED SDA 21 / SCL 22)" -ForegroundColor Cyan
+Write-Host "==> ESP-IDF target esp32 (OLED SDA 25 / SCL 26)" -ForegroundColor Cyan
 # set-target включает fullclean — запускаем только при первой сборке
 if (-not (Test-Path (Join-Path $project "$buildDir\config\sdkconfig"))) {
     idf.py @idfArgs set-target esp32

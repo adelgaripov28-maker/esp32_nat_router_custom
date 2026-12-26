@@ -62,6 +62,10 @@ VARIANT_LABEL = {
     "wt32_eth01": "WT32-ETH01 (Ethernet)",
     "esp32_poe_iso": "Olimex ESP32-POE-ISO",
 }
+# Алиасы на случай опечатки в имени папки/варианта
+VARIANT_ALIAS = {
+    "tddisplay": "tdisplay",
+}
 BAUD_CHOICES = [921600, 460800, 230400, 115200]
 MONITOR_BAUD = 115200
 
@@ -114,8 +118,12 @@ def list_firmwares():
     for folder_path in sorted(glob.glob(os.path.join(ROOT, "firmware_*"))):
         if not os.path.isdir(folder_path):
             continue
-        key = os.path.basename(folder_path).replace("firmware_", "")
+        raw_key = os.path.basename(folder_path).replace("firmware_", "")
+        key = VARIANT_ALIAS.get(raw_key, raw_key)
         if key not in VARIANT_CHIP:
+            continue
+        # Если есть и каноническая папка, и папка-алиас — берём каноническую
+        if raw_key != key and os.path.isdir(os.path.join(ROOT, "firmware_" + key)):
             continue
         chip = VARIANT_CHIP[key]
         app = os.path.join(folder_path, "esp32_nat_router.bin")
@@ -140,6 +148,16 @@ def list_firmwares():
     order = list(VARIANT_CHIP)
     found.sort(key=lambda fw: (order.index(fw.key) if fw.key in order else 99, fw.key))
     return found
+
+
+def newest_firmware(fws):
+    """Свежая сборка по Build Time из build_info.txt (для пометки 👑)."""
+    best, best_time = None, ""
+    for fw in fws:
+        m = re.search(r"Build Time:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", fw.info)
+        if m and m.group(1) > best_time:
+            best, best_time = fw, m.group(1)
+    return best
 
 
 def find_esptool():
@@ -299,8 +317,11 @@ def cli_main(args):
         for dev, desc in ports or [("—", err or "не найдены")]:
             log_line(f"  {dev}: {desc}")
         log_line("Прошивки:", "INFO")
+        crowned = newest_firmware(fws)
+        crown_key = crowned.key if crowned else None
         for fw in fws:
-            log_line(f"  {fw.key} ({fw.chip}): {len(fw.parts)} файлов, {fw.folder}/")
+            crown = "👑 " if fw.key == crown_key else ""
+            log_line(f"  {crown}{fw.key} ({fw.chip}): {len(fw.parts)} файлов, {fw.folder}/")
         return 0
     if err:
         log_line(err, "ERR")
@@ -314,6 +335,7 @@ def cli_main(args):
         log_line("Не найдены папки firmware_* с esp32_nat_router.bin", "ERR")
         return 1
     key = args.variant or "esp32"
+    key = VARIANT_ALIAS.get(key, key)
     fw = next((f for f in fws if f.key == key), None)
     if not fw:
         log_line(f"Нет прошивки '{key}'. Доступны: {', '.join(f.key for f in fws)}", "ERR")
@@ -406,14 +428,17 @@ def gui_main():
             ttk.Label(row, text="Вариант:").pack(side="left", padx=(0, 8))
             self.fw_var = tk.StringVar()
             self.fw_cb = ttk.Combobox(row, textvariable=self.fw_var, state="readonly", width=48)
+            crowned = newest_firmware(self.fws)
+            self.crown_key = crowned.key if crowned else None
             labels = []
             for fw in self.fws:
-                label = f"{VARIANT_LABEL.get(fw.key, fw.key)}  [{fw.chip}]"
+                crown = "👑 " if fw.key == self.crown_key else ""
+                label = f"{crown}{VARIANT_LABEL.get(fw.key, fw.key)}  [{fw.chip}]"
                 self.fw_by_label[label] = fw
                 labels.append(label)
             self.fw_cb["values"] = labels
             if labels:
-                self.fw_cb.current(0)
+                self.fw_cb.current(next((i for i, l in enumerate(labels) if l.startswith("👑 ")), 0))
             self.fw_cb.pack(side="left", fill="x", expand=True, padx=(0, 8))
             self.fw_cb.bind("<<ComboboxSelected>>", lambda e: self.update_info())
             if not self.esptool:
@@ -519,7 +544,8 @@ def gui_main():
             if not fw:
                 self.info_lbl.config(text="Папки firmware_* не найдены.")
                 return
-            lines = [f"Чип: {fw.chip}   Папка: {fw.folder}/   Файлов: {len(fw.parts)}"]
+            crown = "👑 " if fw.key == getattr(self, "crown_key", None) else ""
+            lines = [f"{crown}Чип: {fw.chip}   Папка: {fw.folder}/   Файлов: {len(fw.parts)}"]
             for off, path in fw.parts:
                 try:
                     sz = os.path.getsize(path)
@@ -531,6 +557,19 @@ def gui_main():
                 for l in fw.info.splitlines():
                     if l.startswith(("Build Time:", "Git Hash:")):
                         lines.append(l.strip())
+            # Инфо по экрану для кастомных сборок
+            if fw.key == "esp32_oled":
+                lines.append("  ---")
+                lines.append("  Wemos Lolin OLED config:")
+                lines.append("  • SSD1306 128x64 I2C (0x3C)")
+                lines.append("  • SDA GPIO25 / SCL GPIO26")
+            elif fw.key == "tdisplay":
+                lines.append("  ---")
+                lines.append("  TTGO T-Display config:")
+                lines.append("  • ST7789 240x135 SPI")
+                lines.append("  • Hyper bright white (0xFFFF)")
+                lines.append("  • Backlight GPIO4: ON (max)")
+                lines.append("  • No color output - white only")
             self.info_lbl.config(text="\n".join(lines))
 
         def start_flash(self):

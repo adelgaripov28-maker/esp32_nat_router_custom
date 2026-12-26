@@ -7,6 +7,6 @@ config TDISPLAY
     help
       Use the built-in ST7789 SPI display on TTGO T-Display ESP32
       (SCLK=18, MOSI=19, DC=16, RST=17, CS=5, BLK=4)
-      instead of the SSD1306 I2C OLED (SDA=21, SCL=22).
+      instead of the SSD1306 I2C OLED (SDA=25, SCL=26).
 
 endmenu

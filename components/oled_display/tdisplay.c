@@ -31,12 +31,12 @@
 #define TD_RST        17
 #define TD_CS         5
 #define TD_BLK        4
+#define TD_WHITE      0xFFFF /* pure white, maximum brightness */
+#define TD_BLACK      0x0000
 #define PARAM_NAMESPACE "esp32_nat"
 
 extern uint64_t sta_bytes_sent;
 extern uint64_t sta_bytes_received;
-extern uint32_t my_ap_ip;
-extern bool vpn_is_connected(void);
 
 static const char *TAG = "tdisplay";
 static esp_lcd_panel_handle_t panel = NULL;
@@ -44,7 +44,7 @@ static uint16_t row_buf[TD_W * ROW_H];
 
 static void row_clear(void)
 {
-    memset(row_buf, 0, sizeof(row_buf));
+    for (int i = 0; i < TD_W * ROW_H; i++) row_buf[i] = TD_BLACK;
 }
 
 static void pixel(int x, int y, uint16_t color)
@@ -77,60 +77,34 @@ static void send_row(int y)
     if (panel) esp_lcd_panel_draw_bitmap(panel, 0, y, TD_W, y + ROW_H, row_buf);
 }
 
-static void format_mb(uint64_t bytes, char *out, size_t sz)
+static void draw_bold_white(int y, const char *s, int scale)
 {
-    uint32_t whole = (uint32_t)(bytes / (1024ULL * 1024ULL));
-    uint32_t frac  = (uint32_t)(((bytes & 0xFFFFFULL) * 100ULL) / (1024ULL * 1024ULL));
-    snprintf(out, sz, "%u.%02uM", (unsigned)whole, (unsigned)frac);
+    int text_w = (int)strlen(s) * 6 * scale;
+    int x = (TD_W - text_w) / 2;
+    if (x < 0) x = 0;
+    draw_text(x, y, s, scale, TD_WHITE);
+    draw_text(x + 1, y, s, scale, TD_WHITE); /* thicker, brighter strokes */
 }
 
 static void tdisplay_task(void *arg)
 {
     (void)arg;
-    uint64_t prev_rx = sta_bytes_received, prev_tx = sta_bytes_sent;
-    uint32_t prev_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    char line[48], dl[12], ul[12], ipbuf[20];
+    char line[48];
+    uint64_t tx = sta_bytes_sent;
 
-    while (true) {
-        vTaskDelay(pdMS_TO_TICKS(500));
-        if (!panel) continue;
+    /* Show total sent GB - just once, then wait */
+    if (!panel) return;
 
-        uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
-        uint32_t dt = now - prev_ms ? now - prev_ms : 1;
-        uint64_t rx = sta_bytes_received, tx = sta_bytes_sent;
-        uint32_t rx_rate = (rx > prev_rx) ? (uint32_t)(((rx - prev_rx) * 1000ULL) / dt) : 0;
-        uint32_t tx_rate = (tx > prev_tx) ? (uint32_t)(((tx - prev_tx) * 1000ULL) / dt) : 0;
-        prev_rx = rx; prev_tx = tx; prev_ms = now;
+    /* clear display in 16-px bands */
+    row_clear();
+    for (int y = 0; y < TD_H; y += ROW_H) send_row(y);
 
-        /* clear display in 16-px bands */
-        row_clear();
-        for (int y = 0; y < TD_H; y += ROW_H) send_row(y);
-
-        row_clear(); draw_text(0, 0, "DOWN/UP  B/s", 1, 0x07FF); send_row(0);
-        snprintf(line, sizeof(line), "D %u", (unsigned)rx_rate);
-        row_clear(); draw_text(0, 0, line, 2, 0xFFFF); send_row(16);
-        snprintf(line, sizeof(line), "U %u", (unsigned)tx_rate);
-        row_clear(); draw_text(0, 0, line, 2, 0xF81F); send_row(48);
-
-        format_mb(rx, dl, sizeof(dl));
-        format_mb(tx, ul, sizeof(ul));
-        snprintf(line, sizeof(line), "T D %s U %s", dl, ul);
-        row_clear(); draw_text(0, 0, line, 1, 0xFD20); send_row(80);
-
-        snprintf(ipbuf, sizeof(ipbuf), "%u.%u.%u.%u",
-                 (unsigned)(my_ap_ip & 0xFF), (unsigned)((my_ap_ip >> 8) & 0xFF),
-                 (unsigned)((my_ap_ip >> 16) & 0xFF), (unsigned)((my_ap_ip >> 24) & 0xFF));
-        snprintf(line, sizeof(line), "AP %s %s", ipbuf, vpn_is_connected() ? "VPN" : "");
-        row_clear(); draw_text(0, 0, line, 1, 0x07E0);
-        /* traffic progress bar */
-        uint64_t total = rx + tx;
-        int fill = total ? (int)((total % (1024 * 1024)) / (1024 * 1024 / 100)) : 0;
-        for (int i = 0; i < 100; i++)
-            for (int y = 12; y < 15; y++)
-                for (int x = 138 + i * 2; x < 138 + i * 2 + 1; x++)
-                    if (i < fill) pixel(x, y, 0x001F);
-        send_row(100);
-    }
+    /* just show sent GB in huge hyper-bright white, nothing else */
+    snprintf(line, sizeof(line), "Sent %.2fGB", (double)tx / 1073741824.0);
+    row_clear(); draw_bold_white(0, line, 2); send_row(40);
+    /* ALL DONE - no more updates, just static display */
+    vTaskDelay(pdMS_TO_TICKS(5000)); /* brief pause, then task ends */
+    vTaskDelete(NULL);
 }
 
 static bool display_enabled(void)
@@ -188,7 +162,7 @@ void oled_display_init(void)
     }
     esp_lcd_panel_reset(panel);
     esp_lcd_panel_init(panel);
-    esp_lcd_panel_invert_color(panel, true);
+    esp_lcd_panel_invert_color(panel, false); /* non-inverted: 0xFFFF = white, 0x0000 = black (black bg + hyper white text) */
     esp_lcd_panel_swap_xy(panel, true);
     esp_lcd_panel_mirror(panel, false, true);
     esp_lcd_panel_set_gap(panel, 40, 52); /* TTGO T-Display 135x240 offset */

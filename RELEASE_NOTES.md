@@ -1,6 +1,12 @@
-# ESP32 NAT Router v2.5.0-custom1
+# ESP32 NAT Router v2.5.0-custom2
 
 Кастомная сборка прошивки ESP32 NAT Router (база: upstream 2.5.0, ESP-IDF 5.5.x) с экраном и удобным прошивальщиком для Windows.
+
+## Что изменилось в custom2
+
+- **Wemos Lolin + OLED**: дефолтные пины I2C изменены с GPIO 21/22 на **SDA GPIO 25 / SCL GPIO 26**, сборка `firmware_esp32_oled/` пересобрана.
+- **Прошивальщик `esp_flasher.py`**: 👑 отмечает самую свежую сборку по `Build Time` и выбирает её по умолчанию; для OLED-варианта в инфо-блоке показаны `SDA GPIO25 / SCL GPIO26`; добавлен алиас `tddisplay → tdisplay`.
+- **TTGO T-Display**: обновлены бинарники `firmware_tdisplay/` и драйвер `tdisplay.c`.
 
 ## Что изменилось
 
@@ -21,8 +27,8 @@
 ## Подключение экрана
 
 **0,96" OLED SSD1306 128x64 (I2C, адрес 0x3C, питание 3.3V):**
-- SDA → GPIO 21
-- SCL → GPIO 22
+- SDA → GPIO 25
+- SCL → GPIO 26
 - GND → GND, VCC → 3.3V
 
 **TTGO T-Display ESP32 (встроенный ST7789 135x240 SPI):**

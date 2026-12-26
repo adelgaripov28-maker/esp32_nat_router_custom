@@ -1,6 +1,6 @@
 /* OLED Display driver for SSD1306 over I2C
  *
- * ESP32 (Wemos Lolin): 128x64 SSD1306 on GPIO 21/22, enabled by default,
+ * ESP32 (Wemos Lolin): 128x64 SSD1306 on GPIO 25/26, enabled by default,
  *                      shows live RX/TX bytes per second in a large font
  *                      and lifetime totals in MB in the bottom corner.
  * ESP32-C3 build:      72x40 SSD1306 (0.42") on GPIO 5/6, disabled by default.
