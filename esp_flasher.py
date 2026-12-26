@@ -563,7 +563,7 @@ def gui_main():
                 lines.append("  Wemos Lolin OLED config:")
                 lines.append("  • SSD1306 128x64 I2C (0x3C)")
                 lines.append("  • SDA GPIO25 / SCL GPIO26")
-                lines.append("  • 3 стр. x 5 с: DOWN/UP GB → CLIENTS → UPTIME")
+                lines.append("  • 4 стр. x 5 с: DOWN/UP GB → CLIENTS → UPTIME → RSSI dBm")
             elif fw.key == "tdisplay":
                 lines.append("  ---")
                 lines.append("  TTGO T-Display config:")

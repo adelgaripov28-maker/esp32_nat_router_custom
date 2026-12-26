@@ -1,6 +1,11 @@
-# ESP32 NAT Router v2.5.0-custom4
+# ESP32 NAT Router v2.5.0-custom5
 
 Кастомная сборка прошивки ESP32 NAT Router (база: upstream 2.5.0, ESP-IDF 5.5.x) с экраном и удобным прошивальщиком для Windows.
+
+## Что изменилось в custom5
+
+- **Wemos Lolin + OLED SSD1306 128x64 — 4 страницы по 5 секунд (цикл)**: 1) `TOTAL GB` → `D xx.xxGB` / `U xx.xxGB`, 2) `CLIENTS N`, 3) `UPTIME d hh:mm:ss`, 4) `RSSI` + уровень сигнала Wi-Fi аплинка в dBm (`NO LINK`, если нет связи). Пины I2C: SDA GPIO 25 / SCL GPIO 26.
+- `esp_flasher.py`: в инфо-блоке `esp32_oled` указан цикл из 4 страниц.
 
 ## Что изменилось в custom4
 

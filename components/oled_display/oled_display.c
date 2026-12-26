@@ -1,7 +1,7 @@
 /* OLED Display driver for SSD1306 over I2C
  *
  * ESP32 (Wemos Lolin): 128x64 SSD1306 on GPIO 25/26, enabled by default,
- *                      3 pages x 5 s: lifetime DOWN/UP in GB, clients, uptime.
+ *                      4 pages x 5 s: lifetime DOWN/UP in GB, clients, uptime, RSSI dBm.
  * ESP32-C3 build:      72x40 SSD1306 (0.42") on GPIO 5/6, disabled by default.
  * ESP32-S3 build:      128x64 SSD1306 on GPIO 17/18, disabled by default.
  */
@@ -69,8 +69,8 @@ static const char *TAG = "oled";
 #define OLED_PAGE_COUNT     2
 #define OLED_PAGE_INTERVAL  5000  /* ms per page */
 #elif defined(CONFIG_IDF_TARGET_ESP32)
-#define OLED_PAGE_COUNT     3
-#define OLED_PAGE_INTERVAL  5000  /* ms per page: DOWN/UP GB -> CLIENTS -> UPTIME */
+#define OLED_PAGE_COUNT     4
+#define OLED_PAGE_INTERVAL  5000  /* ms: DOWN/UP GB -> CLIENTS -> UPTIME -> RSSI dBm */
 #else
 #define OLED_PAGE_COUNT     1
 #define OLED_PAGE_INTERVAL  2000  /* ms per page */
@@ -296,10 +296,11 @@ static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
     fb_clear();
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
-    /* Wemos Lolin: 3 pages, 5 s each
+    /* Wemos Lolin: 4 pages, 5 s each
      *   1) TOTAL GB: "D 12.34GB" / "U 5.67GB" (lifetime DOWN / UP)
      *   2) CLIENTS: connected WiFi clients count
      *   3) UPTIME: d hh:mm:ss
+     *   4) RSSI: WiFi uplink signal in dBm (or NO LINK)
      */
     (void)rx_rate;
     (void)tx_rate;
@@ -319,7 +320,7 @@ static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
         fb_draw_string(0, "CLIENTS");
         snprintf(line, sizeof(line), "%u", (unsigned)connect_count);
         fb_draw_string_2x_centered(2, line);
-    } else {
+    } else if (page == 2) {
         char up[32];
         format_uptime(get_uptime_seconds(), up, sizeof(up));
         fb_draw_string(0, "UPTIME");
@@ -327,6 +328,14 @@ static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
             fb_draw_string_2x_centered(2, up);
         else
             fb_draw_string(3, up);
+    } else {
+        wifi_ap_record_t ap_info;
+        fb_draw_string(0, "RSSI");
+        if (ap_connect && esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
+            snprintf(line, sizeof(line), "%ddBm", (int)ap_info.rssi);
+        else
+            snprintf(line, sizeof(line), "NO LINK");
+        fb_draw_string_2x_centered(2, line);
     }
 
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
