@@ -45,7 +45,7 @@ Starting from this code base I started several spin-off projects with slightly d
 - **Serial Console**: Full CLI for advanced configuration
 - **SSH Console**: Network-accessible CLI via SSH (encrypted connection, per-interface binding)
 - **LED Status Indicator**: Visual feedback via plain GPIO LED or addressable LED strip (WS2812/SK6812) with color-coded status
-- **OLED Display**: Status display on 72x40 I2C SSD1306 OLEDs (C3), 128x64 displays on S3 and on the classic ESP32 (Wemos Lolin, SDA 25 / SCL 26). On the classic ESP32 it shows live RX/TX bytes per second in a large font and lifetime totals in MB.
+- **OLED Display**: Status display on 72x40 I2C SSD1306 OLEDs (C3), 128x64 displays on S3 and on the classic ESP32 (Wemos Lolin, SDA 25 / SCL 26). On the classic ESP32 it cycles 3 pages every 5 s: lifetime DOWN/UP in GB, connected clients, and uptime.
 - **MQTT Home Assistant**: Publish telemetry and per-client stats to MQTT with HA auto-discovery
 - **MCP Bridge (AI-Ready)**: BETA - Control the router from AI assistants (Claude, etc.) via the Model Context Protocol
 - **mDNS**: The router is reachable as `esp32-nat-router.local` via mDNS/Bonjour — no need to look up the IP address.
@@ -57,14 +57,18 @@ The maximum number of simultaniously connected WiFi clients is 8 (5 on the ESP32
 
 `components/oled_display` is enabled for the classic ESP32 too. The display is on
 **GPIO 25 (SDA) / GPIO 26 (SCL)**, I2C address `0x3C`, 128x64 SSD1306, and is
-enabled by default (WiFi-uplink builds). It refreshes every 500 ms:
+enabled by default (WiFi-uplink builds). It cycles 3 pages every 5 seconds:
 
 ```
-DOWN/UP  B/s        <- header
-D 123456            <- live download, bytes/s, large font
-U 7890              <- live upload, bytes/s, large font
-T D 12.34M U 5.67M  <- lifetime totals, small font
-AP 192.168.4.1 VPN  <- AP IP and VPN status, bottom line
+TOTAL GB            <- page 1 (5 s)
+D 12.34GB           <- lifetime download, large font
+U 5.67GB            <- lifetime upload, large font
+
+CLIENTS             <- page 2 (5 s)
+3                   <- connected WiFi clients, large font
+
+UPTIME              <- page 3 (5 s)
+1d 02:13:45         <- uptime, large font
 ```
 
 Build it with `build_custom_esp32.ps1` (or `idf.py -B build_esp32_oled build`).

@@ -1,8 +1,7 @@
 /* OLED Display driver for SSD1306 over I2C
  *
  * ESP32 (Wemos Lolin): 128x64 SSD1306 on GPIO 25/26, enabled by default,
- *                      shows live RX/TX bytes per second in a large font
- *                      and lifetime totals in MB in the bottom corner.
+ *                      3 pages x 5 s: lifetime DOWN/UP in GB, clients, uptime.
  * ESP32-C3 build:      72x40 SSD1306 (0.42") on GPIO 5/6, disabled by default.
  * ESP32-S3 build:      128x64 SSD1306 on GPIO 17/18, disabled by default.
  */
@@ -38,6 +37,8 @@ extern char *ap_ssid;
 extern uint64_t sta_bytes_sent;
 extern uint64_t sta_bytes_received;
 extern void resync_connect_count(void);
+extern uint32_t get_uptime_seconds(void);
+extern void format_uptime(uint32_t seconds, char *buf, size_t buf_len);
 extern bool vpn_is_connected(void);
 
 static const char *TAG = "oled";
@@ -68,8 +69,8 @@ static const char *TAG = "oled";
 #define OLED_PAGE_COUNT     2
 #define OLED_PAGE_INTERVAL  5000  /* ms per page */
 #elif defined(CONFIG_IDF_TARGET_ESP32)
-#define OLED_PAGE_COUNT     1
-#define OLED_PAGE_INTERVAL  500   /* ms — keep the live rate responsive */
+#define OLED_PAGE_COUNT     3
+#define OLED_PAGE_INTERVAL  5000  /* ms per page: DOWN/UP GB -> CLIENTS -> UPTIME */
 #else
 #define OLED_PAGE_COUNT     1
 #define OLED_PAGE_INTERVAL  2000  /* ms per page */
@@ -165,6 +166,19 @@ static void fb_draw_string_2x(int row, const char *str)
     for (int i = 0; str[i] && i < BIG_MAX_COLS; i++) {
         fb_draw_char_2x(x, y, str[i]);
         x += BIG_CHAR_W;
+    }
+}
+
+static void fb_draw_string_2x_centered(int row, const char *str)
+{
+    int text_w = (int)strlen(str) * BIG_CHAR_W;
+    int x = (OLED_WIDTH - text_w) / 2;
+    if (x < 0) x = 0;
+    int y = row * BIG_CHAR_H;
+
+    for (int i = 0; str[i]; i++) {
+        if (x + (i + 1) * BIG_CHAR_W > OLED_WIDTH) break;
+        fb_draw_char_2x(x + i * BIG_CHAR_W, y, str[i]);
     }
 }
 #endif
@@ -264,66 +278,55 @@ static void format_ip(char *out, size_t out_sz, uint32_t ip)
 /* ---- Status rendering ---- */
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
-/* Cumulative bytes -> "12.34M" (integer math, no float in the binary) */
-static void format_mb(uint64_t bytes, char *out, size_t out_sz)
+#define OLED_GB (1024ULL * 1024ULL * 1024ULL)
+/* Cumulative bytes -> "12.34GB" (integer math, no float in the binary) */
+static void format_gb(uint64_t bytes, char *out, size_t out_sz)
 {
-    uint32_t whole = (uint32_t)(bytes / (1024ULL * 1024ULL));
-    uint32_t frac  = (uint32_t)(((bytes & 0xFFFFFULL) * 100ULL) / (1024ULL * 1024ULL));
-    snprintf(out, out_sz, "%u.%02uM", (unsigned)whole, (unsigned)frac);
+    uint64_t whole = bytes / OLED_GB;
+    uint32_t frac  = (uint32_t)(((bytes % OLED_GB) * 100ULL) / OLED_GB);
+    snprintf(out, out_sz, "%llu.%02uGB", (unsigned long long)whole, (unsigned)frac);
 }
 #endif
 
 static void render_status(int page, uint32_t rx_rate, uint32_t tx_rate)
 {
-    char line[32];
+    char line[40];
     char ipbuf[20];
 
     fb_clear();
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
-    /* Wemos Lolin: big live RX/TX bytes per second, lifetime MB in the corner,
-     * AP IP + VPN status and progress bar
-     *
-     *   DOWN/UP  B/s          <- small header + progress bar (top right)
-     *   D 123456              <- big font, download right now
-     *   U 7890                <- big font, upload right now
-     *   T D 12.34M U 5.67M    <- lifetime totals, small font
-     *   AP 192.168.4.1 VPN    <- AP IP and VPN status, bottom row
+    /* Wemos Lolin: 3 pages, 5 s each
+     *   1) TOTAL GB: "D 12.34GB" / "U 5.67GB" (lifetime DOWN / UP)
+     *   2) CLIENTS: connected WiFi clients count
+     *   3) UPTIME: d hh:mm:ss
      */
-    (void)page;
+    (void)rx_rate;
+    (void)tx_rate;
+    (void)ipbuf;
 
-    fb_draw_string(0, "DOWN/UP  B/s");
-
-    snprintf(line, sizeof(line), "D %u", (unsigned)rx_rate);
-    fb_draw_string_2x(1, line);
-
-    snprintf(line, sizeof(line), "U %u", (unsigned)tx_rate);
-    fb_draw_string_2x(2, line);
-
-    {
-        char dl[12], ul[12];
-        format_mb(sta_bytes_received, dl, sizeof(dl));
-        format_mb(sta_bytes_sent, ul, sizeof(ul));
-        snprintf(line, sizeof(line), "T D %s U %s", dl, ul);
-    }
-    fb_draw_string(6, line);
-
-    /* AP IP + VPN indicator (bottom row) */
-    format_ip(ipbuf, sizeof(ipbuf), my_ap_ip);
-    snprintf(line, sizeof(line), "AP %s %s", ipbuf, vpn_is_connected() ? "VPN" : "");
-    fb_draw_string(7, line);
-
-    /* Progress bar for total traffic */
-    {
-        uint64_t total = sta_bytes_received + sta_bytes_sent;
-        uint32_t bar_width = 20;
-        uint32_t bar_fill = (total > 0) ? (total % (1024 * 1024)) / (1024 * 1024 / bar_width) : 0;
-        int x, y;
-        for (y = 0; y < 8; y++) {
-            for (x = 0; x < bar_width; x++) {
-                if (x < bar_fill) fb_set_pixel(124 - bar_width + x, y + 3);
-            }
-        }
+    if (page == 0) {
+        char dl[24], ul[24];
+        format_gb(sta_bytes_received, dl, sizeof(dl));
+        format_gb(sta_bytes_sent, ul, sizeof(ul));
+        fb_draw_string(0, "TOTAL GB");
+        snprintf(line, sizeof(line), "D %s", dl);
+        fb_draw_string_2x_centered(1, line);
+        snprintf(line, sizeof(line), "U %s", ul);
+        fb_draw_string_2x_centered(2, line);
+    } else if (page == 1) {
+        resync_connect_count();
+        fb_draw_string(0, "CLIENTS");
+        snprintf(line, sizeof(line), "%u", (unsigned)connect_count);
+        fb_draw_string_2x_centered(2, line);
+    } else {
+        char up[32];
+        format_uptime(get_uptime_seconds(), up, sizeof(up));
+        fb_draw_string(0, "UPTIME");
+        if ((int)strlen(up) * BIG_CHAR_W <= OLED_WIDTH)
+            fb_draw_string_2x_centered(2, up);
+        else
+            fb_draw_string(3, up);
     }
 
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
